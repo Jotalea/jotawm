@@ -80,6 +80,15 @@ static const char *wallcmd[] = { "/bin/sh", "-c",
 #define BR(k, a) \
         { 0, k, EXEC, {.v = (const char*[]){ "brightnessctl", "set", a, NULL }} }
 
+/* toggle mute on the default sink / source */
+#define MUTE(k, kind, dflt) \
+        { 0, k, EXEC, {.v = (const char*[]){ "pactl", "set-" kind "-mute", \
+                dflt, "toggle", NULL }} }
+
+/* mpris player control (spotify, firefox, mpv, ...) */
+#define PL(k, a) \
+        { 0, k, EXEC, {.v = (const char*[]){ "playerctl", a, NULL }} }
+
 static Key keys[] = {
         /* launch */
         { MODKEY,           XK_t,      EXEC,     {.v = termcmd}  },
@@ -146,6 +155,13 @@ static Key keys[] = {
         VL(XF86XK_AudioLowerVolume,  "-5%"),
         BR(XF86XK_MonBrightnessUp,   "+5%"),
         BR(XF86XK_MonBrightnessDown, "5%-"),
+        MUTE(XF86XK_AudioMute,       "sink",   "@DEFAULT_SINK@"),
+        MUTE(XF86XK_AudioMicMute,    "source", "@DEFAULT_SOURCE@"),
+        PL(XF86XK_AudioPlay,         "play-pause"),
+        PL(XF86XK_AudioPause,        "pause"),
+        PL(XF86XK_AudioStop,         "stop"),
+        PL(XF86XK_AudioNext,         "next"),
+        PL(XF86XK_AudioPrev,         "previous"),
 
         /* workspaces */
         { MODKEY,        XK_Page_Down, VIEW_ADJ, {.i = +1}       },

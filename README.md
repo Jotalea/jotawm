@@ -95,6 +95,8 @@ monitors are detected via Xinerama at startup and re-detected whenever RandR rep
 * **Mod + Shift + comma / period** : move the focused window to the previous / next monitor
 * **Mod + Shift + m** : re-read the monitor layout (see *multiple monitors*)
 * **XF86AudioRaiseVolume / LowerVolume** : increase / decrease volume (pactl)
+* **XF86AudioMute / AudioMicMute** : toggle speaker / microphone mute (pactl)
+* **XF86AudioPlay / Pause / Stop / Next / Prev** : control the active media player (playerctl)
 * **XF86MonBrightnessUp / Down** : increase / decrease brightness
 
 ## running
@@ -154,6 +156,7 @@ a rescan that finds nothing changed is a no-op.
 this is software that i personally recommend to use alongside jotawm
 - [pulseaudio](http://anongit.freedesktop.org/git/pulseaudio/pulseaudio.git)
 - [brightnessctl](https://github.com/Hummer12007/brightnessctl.git)
+- [playerctl](https://github.com/altdesktop/playerctl.git)
 - [polybar](https://github.com/polybar/polybar.git)
 - [this picom fork](https://github.com/fdev31/picom.git)
 - [ly](https://github.com/fairyglade/ly.git)
