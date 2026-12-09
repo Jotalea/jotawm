@@ -1,0 +1,136 @@
+# Drop this file into any repo at .github/workflows/discord-notify.yml
+# and add a repository secret named DISCORD_WEBHOOK. Nothing else to edit.
+#
+# Sends one Discord embed per commit in every push (not just the tip commit).
+name: Discord notify
+
+on:
+  push:
+    branches: ["**"]   # branches only; tag pushes are ignored
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    # Skip branch deletions (no commits to report).
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # need history to walk before..after
+
+      - name: Send one Discord embed per commit
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+          PUSHER: ${{ github.actor }}
+          MAX_COMMITS: "30"
+        run: |
+          set -u
+
+          if [ -z "$DISCORD_WEBHOOK" ]; then
+            echo "warning: DISCORD_WEBHOOK is not configured, skipping."
+            exit 0
+          fi
+
+          ZERO=0000000000000000000000000000000000000000
+          EMPTY_TREE=4b825dc642cb6eb9a060e54bf8d69288fbee4904
+
+          # Work out which commits this push introduced.
+          if [ "$BEFORE" != "$ZERO" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            # Normal push: everything between the old and new tip.
+            COMMITS=$(git rev-list --reverse "$BEFORE..$AFTER")
+          elif [ "$BEFORE" = "$ZERO" ]; then
+            # New branch: commits not reachable from any other branch.
+            OTHERS=$(git for-each-ref --format='%(refname)' refs/remotes/origin \
+              | grep -v "^refs/remotes/origin/${BRANCH}\$" || true)
+            if [ -n "$OTHERS" ]; then
+              COMMITS=$(git rev-list --reverse "$AFTER" --not $OTHERS)
+            else
+              COMMITS=$(git rev-list --reverse "$AFTER")
+            fi
+          else
+            # Force push that rewrote history: the old tip is gone, report the new tip only.
+            COMMITS="$AFTER"
+          fi
+
+          [ -z "$COMMITS" ] && COMMITS="$AFTER"
+
+          TOTAL=$(printf '%s\n' "$COMMITS" | wc -l)
+          if [ "$TOTAL" -gt "$MAX_COMMITS" ]; then
+            echo "note: $TOTAL commits, reporting only the newest $MAX_COMMITS."
+            COMMITS=$(printf '%s\n' "$COMMITS" | tail -n "$MAX_COMMITS")
+          fi
+
+          send() {
+            # POST stdin to the webhook; on HTTP 429 wait retry_after and try again.
+            local body resp code wait_s attempt
+            body=$(cat)
+            for attempt in 1 2 3 4; do
+              resp=$(curl -s -o /tmp/discord_resp -w '%{http_code}' -X POST "$DISCORD_WEBHOOK" \
+                -H "Content-Type: application/json" -d "$body" || echo 000)
+              code="$resp"
+              if [ "$code" = "429" ]; then
+                wait_s=$(jq -r '.retry_after // 2' /tmp/discord_resp 2>/dev/null || echo 2)
+                sleep "$(printf '%.0f' "$(echo "$wait_s + 1" | bc -l 2>/dev/null || echo 3)")"
+                continue
+              fi
+              [ "${code:0:1}" = "2" ] && return 0
+              echo "warning: Discord returned HTTP $code"
+              return 1
+            done
+            return 1
+          }
+
+          for sha in $COMMITS; do
+            SHORT=$(git rev-parse --short=7 "$sha")
+            SUBJECT=$(git log -1 --format=%s "$sha")
+            BODY=$(git log -1 --format=%b "$sha")
+            AUTHOR=$(git log -1 --format=%an "$sha")
+
+            # Diff against the first parent (or the empty tree for a root commit).
+            if git rev-parse --verify -q "$sha^" >/dev/null; then PARENT="$sha^"; else PARENT="$EMPTY_TREE"; fi
+            STAT=$(git diff --shortstat "$PARENT" "$sha" | sed 's/^ *//')
+            FILES=$(git diff --name-only "$PARENT" "$sha" | head -20 | sed 's/.*/`&`/' | paste -sd ' ' -)
+            [ -z "$FILES" ] && FILES="none"
+
+            DESC="$BODY"
+            if [ -n "$STAT" ]; then
+              [ -n "$DESC" ] && DESC="$DESC"$'\n\n'
+              DESC="$DESC**$STAT**"
+            fi
+
+            # Values go in via --arg, so commit text can never break the JSON
+            # or the shell. Truncate to Discord's embed limits.
+            jq -n \
+              --arg title "[$SHORT] $SUBJECT" \
+              --arg url "https://github.com/$REPO/commit/$sha" \
+              --arg desc "$DESC" \
+              --arg author "$AUTHOR" \
+              --arg pusher "$PUSHER" \
+              --arg branch "$BRANCH" \
+              --arg files "$FILES" \
+              --arg repo "$REPO" \
+              '{
+                embeds: [{
+                  title: ($title | .[0:256]),
+                  url: $url,
+                  color: 5793266,
+                  description: (if $desc == "" then null else ($desc | .[0:4000]) end),
+                  fields: [
+                    {name: "Author", value: ($author | .[0:1024]), inline: true},
+                    {name: "Branch", value: ($branch | .[0:1024]), inline: true},
+                    {name: "Pushed by", value: ($pusher | .[0:1024]), inline: true},
+                    {name: "Files changed", value: ($files | .[0:1024]), inline: false}
+                  ],
+                  footer: {text: $repo}
+                }]
+              }' | send || true
+
+            sleep 1   # stay under Discord's webhook rate limit
+          done
